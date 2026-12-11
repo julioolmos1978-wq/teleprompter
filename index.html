@@ -79,6 +79,11 @@ input[type=range]{width:100%;accent-color:#fff;height:28px}
   #rec{width:52px;height:52px}
   #note{bottom:calc(110px + env(safe-area-inset-bottom))}
 }
+/* Landscape side placement: half the screen, next to the lens */
+#stage #band.side{top:0;bottom:0;height:auto!important;width:50%;padding-top:0}
+#stage #band.side.left{left:0;right:auto}
+#stage #band.side.right{right:0;left:auto}
+#stage #band.side #cue{top:calc(28px + var(--fs,34px)*.7)!important}
 #saved{position:absolute;inset:0;background:rgba(0,0,0,.8);display:grid;place-items:center;padding:20px}
 #saved .card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px;max-width:420px;width:100%;display:grid;gap:12px}
 #saved video{width:100%;max-height:45vh;border-radius:12px;background:#000}
@@ -153,6 +158,7 @@ input[type=range]{width:100%;accent-color:#fff;height:28px}
       <button id="back" aria-label="Volver al guion">Guion</button>
       <button id="top" aria-label="Volver al principio del texto">Inicio</button>
       <button id="flip" aria-pressed="false">Espejo</button>
+      <button id="side" class="hidden" aria-label="Posición del texto">Auto</button>
       <button id="rec" aria-label="Grabar"></button>
       <button id="play">Leer</button>
       <button id="hide" aria-label="Ocultar ajustes">Ajustes</button>
@@ -184,7 +190,8 @@ const S = {
   speed: store.get('speed', 40), size: store.get('size', 34),
   opac: store.get('opac', 45), height: store.get('height', 38),
   facing: store.get('facing', 'user'),
-  mode: store.get('mode', 'cam'), mirror: store.get('mirror', true)
+  mode: store.get('mode', 'cam'), mirror: store.get('mirror', true),
+  side: store.get('side', 'auto')
 };
 $('script').value = store.get('script', SAMPLE);
 $('script').addEventListener('input', e => store.set('script', e.target.value));
@@ -259,6 +266,25 @@ let pos = 0, playing = false, last = 0;
 const txt = $('text');
 function place(){ txt.style.transform = 'translateY('+(-pos)+'px)' + (S.mirror ? ' scaleX(-1)' : ''); }
 setMirror(S.mirror);
+
+/* Text position in landscape: auto (beside the front camera), left, right or top */
+const SIDES = ['auto','left','right','top'];
+const SIDE_LABEL = {auto:'Auto', left:'Izquierda', right:'Derecha', top:'Arriba'};
+function layout(){
+  const land = innerWidth > innerHeight;
+  let side = S.side;
+  if (side==='auto') side = (screen.orientation?.type||'').includes('secondary') ? 'right' : 'left';
+  const b = $('band');
+  b.classList.toggle('side', land && side!=='top');
+  b.classList.toggle('left', side==='left'); b.classList.toggle('right', side==='right');
+  b.style.setProperty('--fs', S.size+'px');
+  $('side').classList.toggle('hidden', !land);
+  $('side').textContent = SIDE_LABEL[S.side];
+}
+$('side').onclick = () => { S.side = SIDES[(SIDES.indexOf(S.side)+1) % SIDES.length]; store.set('side', S.side); layout(); };
+addEventListener('resize', layout);
+screen.orientation?.addEventListener?.('change', layout);
+layout();
 function frame(t){
   if (!playing) return;
   const dt = last ? (t-last)/1000 : 0; last = t;
@@ -293,6 +319,7 @@ $('start').onclick = async () => {
   $('stage').classList.toggle('textonly', S.mode!=='cam');
   try { await document.documentElement.requestFullscreen?.(); } catch(e){}
   try { screen.orientation?.unlock?.(); } catch(e){}
+  layout();
   keepAwake();
   if (S.mode==='cam') openCam(); else { stopCam(); demo = false; $('demo').classList.add('hidden'); $('note').classList.add('hidden'); $('cam').srcObject = null; }
 };
