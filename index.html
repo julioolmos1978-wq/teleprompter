@@ -58,7 +58,11 @@ textarea{width:100%;min-height:42vh;background:var(--panel);border:1px solid var
 
 #dock{position:absolute;left:0;right:0;bottom:0;padding:10px 12px max(12px,env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.85) 30%)}
 #dock .btns{display:flex;gap:8px;align-items:center;justify-content:space-between}
-#dock button{background:rgba(22,22,24,.85);border-color:rgba(255,255,255,.15)}
+#dock button{background:rgba(22,22,24,.85);border-color:rgba(255,255,255,.15);padding:0 12px}
+#dock button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#stage.textonly #band{height:100%!important}
+#stage.textonly #bandBg{opacity:1!important}
+#stage.textonly #rec,#stage.textonly #lHeight,#stage.textonly #lOpac{display:none}
 #rec{width:64px;height:64px;border-radius:50%;border:4px solid #fff!important;background:var(--red)!important;padding:0;flex:none}
 #rec.on{border-radius:18px;transform:scale(.8)}
 #sliders{display:grid;gap:4px;margin-bottom:8px}
@@ -80,15 +84,29 @@ input[type=range]{width:100%;accent-color:#fff;height:28px}
     <p class="lead">Pega o escribe tu guion. Al empezar, el texto pasará por la parte de arriba de la pantalla, justo debajo de la cámara frontal, para que leas sin apartar la mirada.</p>
     <textarea id="script" aria-label="Guion" spellcheck="false"></textarea>
     <div class="row">
+      <span class="small">Modo</span>
+      <div class="seg" role="group" aria-label="Modo">
+        <button id="mCam" aria-pressed="true">Cámara y texto</button>
+        <button id="mText" aria-pressed="false">Solo texto</button>
+      </div>
+    </div>
+    <div class="row" id="camRow">
       <span class="small">Cámara</span>
       <div class="seg" role="group" aria-label="Cámara">
         <button id="cFront" aria-pressed="true">Frontal</button>
         <button id="cBack" aria-pressed="false">Trasera</button>
       </div>
+    </div>
+    <div class="row">
+      <span class="small">Texto</span>
+      <div class="seg" role="group" aria-label="Texto">
+        <button id="tNormal" aria-pressed="false">Normal</button>
+        <button id="tMirror" aria-pressed="true">Espejo</button>
+      </div>
       <button id="clear">Borrar texto</button>
     </div>
     <button class="go" id="start">Empezar</button>
-    <p class="small">El guion se guarda en este móvil. El vídeo se graba sin el texto, con sonido.</p>
+    <p class="small" id="hint"></p>
   </div>
 </section>
 
@@ -119,12 +137,13 @@ input[type=range]{width:100%;accent-color:#fff;height:28px}
     <div id="sliders">
       <label>Velocidad <input id="speed" type="range" min="5" max="150" step="5"><output id="oSpeed"></output></label>
       <label>Tamaño letra <input id="size" type="range" min="20" max="72" step="2"><output id="oSize"></output></label>
-      <label>Fondo texto <input id="opac" type="range" min="0" max="100" step="5"><output id="oOpac"></output></label>
-      <label>Alto zona <input id="height" type="range" min="20" max="80" step="5"><output id="oHeight"></output></label>
+      <label id="lOpac">Fondo texto <input id="opac" type="range" min="0" max="100" step="5"><output id="oOpac"></output></label>
+      <label id="lHeight">Alto zona <input id="height" type="range" min="20" max="80" step="5"><output id="oHeight"></output></label>
     </div>
     <div class="btns">
       <button id="back" aria-label="Volver al guion">Guion</button>
       <button id="top" aria-label="Volver al principio del texto">Inicio</button>
+      <button id="flip" aria-pressed="false">Espejo</button>
       <button id="rec" aria-label="Grabar"></button>
       <button id="play">Leer</button>
       <button id="hide" aria-label="Ocultar ajustes">Ajustes</button>
@@ -155,7 +174,8 @@ const SAMPLE = "Hola, soy Julio.\n\nEste es un texto de ejemplo para probar el t
 const S = {
   speed: store.get('speed', 40), size: store.get('size', 34),
   opac: store.get('opac', 45), height: store.get('height', 38),
-  facing: store.get('facing', 'user')
+  facing: store.get('facing', 'user'),
+  mode: store.get('mode', 'cam'), mirror: store.get('mirror', true)
 };
 $('script').value = store.get('script', SAMPLE);
 $('script').addEventListener('input', e => store.set('script', e.target.value));
@@ -163,9 +183,24 @@ $('clear').onclick = () => { $('script').value = ''; store.set('script', ''); $(
 
 const setFacing = f => { S.facing = f; store.set('facing', f);
   $('cFront').setAttribute('aria-pressed', f==='user'); $('cBack').setAttribute('aria-pressed', f!=='user'); };
-setFacing(S.facing);
-$('cFront').onclick = () => setFacing('user');
-$('cBack').onclick = () => setFacing('environment');
+/* Mirror: front camera turns it on by default, it can always be changed */
+const setMirror = m => { S.mirror = m; store.set('mirror', m);
+  $('tMirror').setAttribute('aria-pressed', m); $('tNormal').setAttribute('aria-pressed', !m);
+  $('flip').setAttribute('aria-pressed', m); place(); };
+const setMode = m => { S.mode = m; store.set('mode', m);
+  $('mCam').setAttribute('aria-pressed', m==='cam'); $('mText').setAttribute('aria-pressed', m!=='cam');
+  $('camRow').classList.toggle('hidden', m!=='cam');
+  $('hint').textContent = m==='cam'
+    ? 'El guion se guarda en este móvil. El vídeo se graba sin el texto, con sonido.'
+    : 'Solo texto a pantalla completa sobre fondo negro, sin cámara ni grabación. Para usarlo con otra cámara o un cristal de teleprompter.'; };
+setFacing(S.facing); setMode(S.mode);
+$('cFront').onclick = () => { setFacing('user'); setMirror(true); };
+$('cBack').onclick = () => { setFacing('environment'); setMirror(false); };
+$('mCam').onclick = () => setMode('cam');
+$('mText').onclick = () => setMode('text');
+$('tNormal').onclick = () => setMirror(false);
+$('tMirror').onclick = () => setMirror(true);
+$('flip').onclick = () => setMirror(!S.mirror);
 
 /* Sliders */
 const fmt = { speed:v=>v, size:v=>v, opac:v=>v+'%', height:v=>v+'%' };
@@ -213,13 +248,15 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 /* Scrolling */
 let pos = 0, playing = false, last = 0;
 const txt = $('text');
+function place(){ txt.style.transform = 'translateY('+(-pos)+'px)' + (S.mirror ? ' scaleX(-1)' : ''); }
+setMirror(S.mirror);
 function frame(t){
   if (!playing) return;
   const dt = last ? (t-last)/1000 : 0; last = t;
   pos += S.speed * (S.size/34) * dt;
   const max = txt.scrollHeight - $('band').clientHeight*0.4;
   if (pos >= max) { pos = max; setPlay(false); }
-  txt.style.transform = 'translateY('+(-pos)+'px)';
+  place();
   requestAnimationFrame(frame);
 }
 function setPlay(on){
@@ -228,13 +265,13 @@ function setPlay(on){
 }
 $('play').onclick = () => setPlay(!playing);
 $('band').onclick = () => setPlay(!playing);
-$('top').onclick = () => { pos = 0; txt.style.transform = 'translateY(0)'; };
+$('top').onclick = () => { pos = 0; place(); };
 /* Drag the text to adjust position by hand */
 let dragY = null;
 $('band').addEventListener('touchstart', e => { dragY = e.touches[0].clientY; }, {passive:true});
 $('band').addEventListener('touchmove', e => { if (dragY===null) return;
   const y = e.touches[0].clientY; pos = Math.max(0, pos - (y-dragY)); dragY = y;
-  txt.style.transform = 'translateY('+(-pos)+'px)'; }, {passive:true});
+  place(); }, {passive:true});
 $('band').addEventListener('touchend', () => { dragY = null; });
 
 $('hide').onclick = () => { $('sliders').classList.toggle('hidden'); };
@@ -242,10 +279,12 @@ $('hide').onclick = () => { $('sliders').classList.toggle('hidden'); };
 /* Start / back */
 $('start').onclick = async () => {
   txt.textContent = $('script').value.trim() || 'Escribe tu guion en la pantalla anterior.';
-  pos = 0; txt.style.transform = 'translateY(0)';
+  pos = 0; place();
   $('setup').classList.add('hidden'); $('stage').classList.remove('hidden');
+  $('stage').classList.toggle('textonly', S.mode!=='cam');
   try { await document.documentElement.requestFullscreen?.(); } catch(e){}
-  keepAwake(); openCam();
+  keepAwake();
+  if (S.mode==='cam') openCam(); else { stopCam(); demo = false; $('demo').classList.add('hidden'); $('note').classList.add('hidden'); $('cam').srcObject = null; }
 };
 $('back').onclick = () => {
   if (rec) stopRec();
@@ -282,7 +321,7 @@ async function startRec(){
   $('recDot').classList.remove('hidden'); t0 = Date.now();
   tick = setInterval(() => { const s = Math.floor((Date.now()-t0)/1000);
     $('time').textContent = Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }, 500);
-  pos = 0; txt.style.transform = 'translateY(0)'; setPlay(true);
+  pos = 0; place(); setPlay(true);
 }
 function stopRec(){
   if (!rec) return; rec.stop(); rec = null; clearInterval(tick); setPlay(false);
