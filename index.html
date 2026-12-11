@@ -70,6 +70,15 @@ textarea{width:100%;min-height:42vh;background:var(--panel);border:1px solid var
 #sliders output{text-align:right;font-variant-numeric:tabular-nums}
 input[type=range]{width:100%;accent-color:#fff;height:28px}
 
+/* Landscape: phone on its side, short screen */
+@media (orientation:landscape) and (max-height:600px){
+  #band{min-height:55%}
+  #text{padding-inline:max(22px,env(safe-area-inset-left)) max(22px,env(safe-area-inset-right))}
+  #sliders{grid-template-columns:1fr 1fr;column-gap:16px}
+  #dock{padding-inline:max(12px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-right))}
+  #rec{width:52px;height:52px}
+  #note{bottom:calc(110px + env(safe-area-inset-bottom))}
+}
 #saved{position:absolute;inset:0;background:rgba(0,0,0,.8);display:grid;place-items:center;padding:20px}
 #saved .card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px;max-width:420px;width:100%;display:grid;gap:12px}
 #saved video{width:100%;max-height:45vh;border-radius:12px;background:#000}
@@ -283,6 +292,7 @@ $('start').onclick = async () => {
   $('setup').classList.add('hidden'); $('stage').classList.remove('hidden');
   $('stage').classList.toggle('textonly', S.mode!=='cam');
   try { await document.documentElement.requestFullscreen?.(); } catch(e){}
+  try { screen.orientation?.unlock?.(); } catch(e){}
   keepAwake();
   if (S.mode==='cam') openCam(); else { stopCam(); demo = false; $('demo').classList.add('hidden'); $('note').classList.add('hidden'); $('cam').srcObject = null; }
 };
