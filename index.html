@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0c">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<title>Teleprompter</title>
+<meta name="claude:search" content="Teleprompter para el móvil: el guion se desplaza sobreimpreso encima de la imagen de la cámara mientras grabas. Pegas el texto, ajustas velocidad, tamaño de letra y transparencia, y grabas un vídeo limpio sin el texto. Pantalla oscura a pantalla completa, estilo autocue.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm studio tool, nothing between the eye and the words
+   IDEA: a broadcast autocue glass laid over the camera view
+   PICTURE: the live camera filling the screen, the script band hugging the front lens
+   COLOUR and TYPE: black glass, white text, one red for record; Atkinson Hyperlegible
+   LAYOUT: setup sheet, then full-screen prompter with a bottom control dock */
+:root{color-scheme:dark;--bg:#0b0b0c;--ink:#f4f4f2;--mute:#9a9a96;--line:#2a2a2c;--red:#e5372b;--panel:#161618}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Atkinson Hyperlegible",system-ui,sans-serif;overflow:hidden}
+button,select,textarea,input{font:inherit;color:inherit}
+button{min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--panel);padding:0 16px;cursor:pointer}
+button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.hidden{display:none!important}
+
+/* Setup */
+#setup{height:100%;overflow-y:auto;padding:max(20px,env(safe-area-inset-top)) 18px max(20px,env(safe-area-inset-bottom))}
+#setup .wrap{max-width:640px;margin:0 auto;display:grid;gap:16px}
+h1{font-size:34px;line-height:1.05;margin:8px 0 0}
+.lead{color:var(--mute);margin:0}
+textarea{width:100%;min-height:42vh;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;font-size:17px;line-height:1.5;resize:vertical}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.seg{display:flex;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.seg button{border:0;border-radius:0;background:transparent}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.go{background:var(--ink);color:var(--bg);font-weight:700;font-size:18px;min-height:54px;border:0}
+.small{font-size:14px;color:var(--mute)}
+
+/* Prompter */
+#stage{position:fixed;inset:0;background:#000}
+#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#cam.mirror{transform:scaleX(-1)}
+#demo{position:absolute;inset:0;width:100%;height:100%}
+#band{position:absolute;left:0;right:0;top:0;overflow:hidden;padding-top:env(safe-area-inset-top);
+  -webkit-mask-image:linear-gradient(#000 0,#000 82%,transparent 100%);mask-image:linear-gradient(#000 0,#000 82%,transparent 100%)}
+#bandBg{position:absolute;inset:0;background:#000}
+#text{position:relative;padding:28px 22px 60vh;font-weight:700;line-height:1.35;white-space:pre-wrap;will-change:transform;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+#text.flip{transform-origin:center}
+#cue{position:absolute;left:0;right:0;height:2px;background:rgba(255,255,255,.35);pointer-events:none}
+#count{position:absolute;inset:0;display:grid;place-items:center;font-size:120px;font-weight:700;pointer-events:none;text-shadow:0 4px 20px #000}
+#recDot{position:absolute;right:14px;top:calc(env(safe-area-inset-top) + 10px);display:flex;gap:6px;align-items:center;background:rgba(0,0,0,.55);padding:4px 10px;border-radius:999px;font-size:14px}
+#recDot i{width:10px;height:10px;border-radius:50%;background:var(--red);animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.25}}
+@media(prefers-reduced-motion:reduce){#recDot i{animation:none}}
+#note{position:absolute;left:12px;right:12px;bottom:calc(150px + env(safe-area-inset-bottom));background:rgba(0,0,0,.7);border-radius:12px;padding:10px 14px;font-size:14px;color:#ddd}
+
+#dock{position:absolute;left:0;right:0;bottom:0;padding:10px 12px max(12px,env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.85) 30%)}
+#dock .btns{display:flex;gap:8px;align-items:center;justify-content:space-between}
+#dock button{background:rgba(22,22,24,.85);border-color:rgba(255,255,255,.15)}
+#rec{width:64px;height:64px;border-radius:50%;border:4px solid #fff!important;background:var(--red)!important;padding:0;flex:none}
+#rec.on{border-radius:18px;transform:scale(.8)}
+#sliders{display:grid;gap:4px;margin-bottom:8px}
+#sliders label{display:grid;grid-template-columns:7.5em 1fr 3em;gap:8px;align-items:center;font-size:14px}
+#sliders output{text-align:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:#fff;height:28px}
+
+#saved{position:absolute;inset:0;background:rgba(0,0,0,.8);display:grid;place-items:center;padding:20px}
+#saved .card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px;max-width:420px;width:100%;display:grid;gap:12px}
+#saved video{width:100%;max-height:45vh;border-radius:12px;background:#000}
+#saved a{display:grid;place-items:center;min-height:48px;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:700;text-decoration:none}
+</style>
+</head>
+<body>
+
+<section id="setup">
+  <div class="wrap">
+    <h1>Teleprompter</h1>
+    <p class="lead">Pega o escribe tu guion. Al empezar, el texto pasará por la parte de arriba de la pantalla, justo debajo de la cámara frontal, para que leas sin apartar la mirada.</p>
+    <textarea id="script" aria-label="Guion" spellcheck="false"></textarea>
+    <div class="row">
+      <span class="small">Cámara</span>
+      <div class="seg" role="group" aria-label="Cámara">
+        <button id="cFront" aria-pressed="true">Frontal</button>
+        <button id="cBack" aria-pressed="false">Trasera</button>
+      </div>
+      <button id="clear">Borrar texto</button>
+    </div>
+    <button class="go" id="start">Empezar</button>
+    <p class="small">El guion se guarda en este móvil. El vídeo se graba sin el texto, con sonido.</p>
+  </div>
+</section>
+
+<section id="stage" class="hidden">
+  <video id="cam" playsinline muted autoplay></video>
+  <svg id="demo" class="hidden" viewBox="0 0 400 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <linearGradient id="wall" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b4a5a"/><stop offset="1" stop-color="#1c232b"/></linearGradient>
+      <radialGradient id="lamp" cx=".75" cy=".25" r=".6"><stop offset="0" stop-color="#ffd9a0" stop-opacity=".35"/><stop offset="1" stop-color="#ffd9a0" stop-opacity="0"/></radialGradient>
+      <linearGradient id="skin" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e2b48f"/><stop offset="1" stop-color="#b9845f"/></linearGradient>
+    </defs>
+    <rect width="400" height="800" fill="url(#wall)"/>
+    <rect width="400" height="800" fill="url(#lamp)"/>
+    <rect x="260" y="250" width="110" height="150" rx="6" fill="#26303a"/><rect x="270" y="262" width="90" height="126" rx="3" fill="#4d6070"/>
+    <path d="M60 800 C70 640 130 590 200 585 C270 590 330 640 340 800Z" fill="#2c3e50"/>
+    <path d="M170 560 h60 v40 c-10 14 -50 14 -60 0Z" fill="#b9845f"/>
+    <ellipse cx="200" cy="470" rx="78" ry="98" fill="url(#skin)"/>
+    <path d="M122 450 C120 380 160 355 200 355 C250 355 282 385 278 450 C268 410 240 395 200 398 C160 398 132 415 122 450Z" fill="#3a2a22"/>
+    <ellipse cx="172" cy="465" rx="7" ry="5" fill="#2b2b2b"/><ellipse cx="228" cy="465" rx="7" ry="5" fill="#2b2b2b"/>
+    <path d="M178 525 q22 14 44 0" stroke="#7a4a36" stroke-width="5" fill="none" stroke-linecap="round"/>
+  </svg>
+  <div id="band"><div id="bandBg"></div><div id="text"></div><div id="cue"></div></div>
+  <div id="recDot" class="hidden"><i></i><span id="time">0:00</span></div>
+  <div id="count" class="hidden"></div>
+  <div id="note" class="hidden"></div>
+
+  <div id="dock">
+    <div id="sliders">
+      <label>Velocidad <input id="speed" type="range" min="5" max="150" step="5"><output id="oSpeed"></output></label>
+      <label>Tamaño letra <input id="size" type="range" min="20" max="72" step="2"><output id="oSize"></output></label>
+      <label>Fondo texto <input id="opac" type="range" min="0" max="100" step="5"><output id="oOpac"></output></label>
+      <label>Alto zona <input id="height" type="range" min="20" max="80" step="5"><output id="oHeight"></output></label>
+    </div>
+    <div class="btns">
+      <button id="back" aria-label="Volver al guion">Guion</button>
+      <button id="top" aria-label="Volver al principio del texto">Inicio</button>
+      <button id="rec" aria-label="Grabar"></button>
+      <button id="play">Leer</button>
+      <button id="hide" aria-label="Ocultar ajustes">Ajustes</button>
+    </div>
+  </div>
+
+  <div id="saved" class="hidden">
+    <div class="card">
+      <strong>Vídeo grabado</strong>
+      <video id="clip" controls playsinline></video>
+      <a id="dl" download="teleprompter.webm">Guardar vídeo</a>
+      <button id="share" class="hidden">Compartir…</button>
+      <button id="closeSaved">Seguir</button>
+      <span class="small" id="savedNote"></span>
+    </div>
+  </div>
+</section>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem('tp.'+k); return v===null ? d : JSON.parse(v); }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem('tp.'+k, JSON.stringify(v)); }catch(e){} }
+};
+const SAMPLE = "Hola, soy Julio.\n\nEste es un texto de ejemplo para probar el teleprompter. Mientras hablo, las palabras suben despacio por la parte de arriba de la pantalla, cerca de la cámara, así que mis ojos apenas se mueven y parece que miro al objetivo.\n\nPuedo cambiar la velocidad, el tamaño de la letra y la transparencia del fondo. Si toco el texto, se para. Si lo vuelvo a tocar, sigue.\n\nCuando termine, pulso el botón rojo y el vídeo queda guardado sin el texto encima.\n\nGracias por verme.";
+
+const S = {
+  speed: store.get('speed', 40), size: store.get('size', 34),
+  opac: store.get('opac', 45), height: store.get('height', 38),
+  facing: store.get('facing', 'user')
+};
+$('script').value = store.get('script', SAMPLE);
+$('script').addEventListener('input', e => store.set('script', e.target.value));
+$('clear').onclick = () => { $('script').value = ''; store.set('script', ''); $('script').focus(); };
+
+const setFacing = f => { S.facing = f; store.set('facing', f);
+  $('cFront').setAttribute('aria-pressed', f==='user'); $('cBack').setAttribute('aria-pressed', f!=='user'); };
+setFacing(S.facing);
+$('cFront').onclick = () => setFacing('user');
+$('cBack').onclick = () => setFacing('environment');
+
+/* Sliders */
+const fmt = { speed:v=>v, size:v=>v, opac:v=>v+'%', height:v=>v+'%' };
+const apply = () => {
+  $('text').style.fontSize = S.size+'px';
+  $('bandBg').style.opacity = S.opac/100;
+  $('band').style.height = S.height+'%';
+  $('cue').style.top = 'calc(env(safe-area-inset-top) + 28px + '+ (S.size*0.7) +'px)';
+};
+for (const k of ['speed','size','opac','height']) {
+  const el = $(k); el.value = S[k]; $('o'+k[0].toUpperCase()+k.slice(1)).textContent = fmt[k](S[k]);
+  el.addEventListener('input', () => { S[k] = +el.value; store.set(k, S[k]);
+    $('o'+k[0].toUpperCase()+k.slice(1)).textContent = fmt[k](S[k]); apply(); });
+}
+apply();
+
+/* Camera */
+let stream = null, demo = false;
+async function openCam(){
+  stopCam();
+  demo = false; $('demo').classList.add('hidden'); $('note').classList.add('hidden');
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('no-api');
+    stream = await navigator.mediaDevices.getUserMedia({
+      video:{ facingMode:S.facing, width:{ideal:1920}, height:{ideal:1080} },
+      audio:{ echoCancellation:true, noiseSuppression:true }
+    });
+    $('cam').srcObject = stream;
+    $('cam').classList.toggle('mirror', S.facing==='user');
+    await $('cam').play().catch(()=>{});
+  } catch(e) {
+    demo = true; stream = null;
+    $('demo').classList.remove('hidden');
+    $('note').textContent = 'Vista previa: aquí no se puede usar la cámara, así que ves una imagen de ejemplo. Abierta desde su enlace en tu móvil, aparecerás tú.';
+    $('note').classList.remove('hidden');
+  }
+}
+function stopCam(){ if (stream) stream.getTracks().forEach(t=>t.stop()); stream = null; }
+
+/* Wake lock: keep the screen on */
+let lock = null;
+async function keepAwake(){ try{ lock = await navigator.wakeLock?.request('screen'); }catch(e){} }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState==='visible' && !$('stage').classList.contains('hidden')) keepAwake(); });
+
+/* Scrolling */
+let pos = 0, playing = false, last = 0;
+const txt = $('text');
+function frame(t){
+  if (!playing) return;
+  const dt = last ? (t-last)/1000 : 0; last = t;
+  pos += S.speed * (S.size/34) * dt;
+  const max = txt.scrollHeight - $('band').clientHeight*0.4;
+  if (pos >= max) { pos = max; setPlay(false); }
+  txt.style.transform = 'translateY('+(-pos)+'px)';
+  requestAnimationFrame(frame);
+}
+function setPlay(on){
+  playing = on; last = 0; $('play').textContent = on ? 'Pausa' : 'Leer';
+  if (on) requestAnimationFrame(frame);
+}
+$('play').onclick = () => setPlay(!playing);
+$('band').onclick = () => setPlay(!playing);
+$('top').onclick = () => { pos = 0; txt.style.transform = 'translateY(0)'; };
+/* Drag the text to adjust position by hand */
+let dragY = null;
+$('band').addEventListener('touchstart', e => { dragY = e.touches[0].clientY; }, {passive:true});
+$('band').addEventListener('touchmove', e => { if (dragY===null) return;
+  const y = e.touches[0].clientY; pos = Math.max(0, pos - (y-dragY)); dragY = y;
+  txt.style.transform = 'translateY('+(-pos)+'px)'; }, {passive:true});
+$('band').addEventListener('touchend', () => { dragY = null; });
+
+$('hide').onclick = () => { $('sliders').classList.toggle('hidden'); };
+
+/* Start / back */
+$('start').onclick = async () => {
+  txt.textContent = $('script').value.trim() || 'Escribe tu guion en la pantalla anterior.';
+  pos = 0; txt.style.transform = 'translateY(0)';
+  $('setup').classList.add('hidden'); $('stage').classList.remove('hidden');
+  try { await document.documentElement.requestFullscreen?.(); } catch(e){}
+  keepAwake(); openCam();
+};
+$('back').onclick = () => {
+  if (rec) stopRec();
+  setPlay(false); stopCam(); lock?.release?.().catch(()=>{});
+  $('stage').classList.add('hidden'); $('setup').classList.remove('hidden');
+  if (document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+};
+
+/* Recording: camera + mic only, the text is never in the file */
+let rec = null, chunks = [], t0 = 0, tick = null;
+function pickType(){
+  const opts = ['video/mp4;codecs=avc1,mp4a','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+  return opts.find(o => window.MediaRecorder?.isTypeSupported?.(o)) || '';
+}
+async function countdown(){
+  const c = $('count'); c.classList.remove('hidden');
+  for (const n of [3,2,1]) { c.textContent = n; await new Promise(r=>setTimeout(r,800)); }
+  c.classList.add('hidden');
+}
+async function startRec(){
+  if (demo || !stream || !window.MediaRecorder) {
+    $('note').textContent = 'La grabación funciona cuando abres la app desde su enlace en el móvil y permites cámara y micrófono.';
+    $('note').classList.remove('hidden'); return;
+  }
+  await countdown();
+  const type = pickType();
+  rec = new MediaRecorder(stream, type ? {mimeType:type, videoBitsPerSecond:6e6} : undefined);
+  chunks = []; rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  rec.onstop = showClip;
+  rec.start(1000);
+  $('rec').classList.add('on'); $('rec').setAttribute('aria-label','Parar grabación');
+  $('recDot').classList.remove('hidden'); t0 = Date.now();
+  tick = setInterval(() => { const s = Math.floor((Date.now()-t0)/1000);
+    $('time').textContent = Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }, 500);
+  pos = 0; txt.style.transform = 'translateY(0)'; setPlay(true);
+}
+function stopRec(){
+  if (!rec) return; rec.stop(); rec = null; clearInterval(tick); setPlay(false);
+  $('rec').classList.remove('on'); $('rec').setAttribute('aria-label','Grabar'); $('recDot').classList.add('hidden');
+}
+$('rec').onclick = () => rec ? stopRec() : startRec();
+
+let file = null;
+function showClip(){
+  const type = chunks[0]?.type || 'video/webm';
+  const ext = type.includes('mp4') ? 'mp4' : 'webm';
+  const blob = new Blob(chunks, {type});
+  const d = new Date(), p = n => String(n).padStart(2,'0');
+  const name = 'teleprompter-'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes())+'.'+ext;
+  file = new File([blob], name, {type});
+  const url = URL.createObjectURL(blob);
+  $('clip').src = url; $('dl').href = url; $('dl').download = name;
+  $('share').classList.toggle('hidden', !(navigator.canShare && navigator.canShare({files:[file]})));
+  $('savedNote').textContent = '“Guardar vídeo” lo deja en la carpeta Descargas. “Compartir” permite mandarlo a Galería, WhatsApp, Drive…';
+  $('saved').classList.remove('hidden');
+}
+$('share').onclick = async () => { try { await navigator.share({files:[file], title:file.name}); } catch(e){} };
+$('closeSaved').onclick = () => $('saved').classList.add('hidden');
+}
+</script>
+</body>
+</html>
