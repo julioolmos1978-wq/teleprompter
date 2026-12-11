@@ -257,7 +257,9 @@ $('back').onclick = () => {
 /* Recording: camera + mic only, the text is never in the file */
 let rec = null, chunks = [], t0 = 0, tick = null;
 function pickType(){
-  const opts = ['video/mp4;codecs=avc1,mp4a','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+  // AAC audio first: the phone's own player can't play Opus audio inside an MP4.
+  const opts = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2','video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4;codecs=avc1,mp4a.40.2',
+    'video/mp4;codecs=avc3,mp4a.40.2','video/webm;codecs=vp8,opus','video/webm;codecs=vp9,opus','video/webm'];
   return opts.find(o => window.MediaRecorder?.isTypeSupported?.(o)) || '';
 }
 async function countdown(){
@@ -299,7 +301,7 @@ function showClip(){
   const url = URL.createObjectURL(blob);
   $('clip').src = url; $('dl').href = url; $('dl').download = name;
   $('share').classList.toggle('hidden', !(navigator.canShare && navigator.canShare({files:[file]})));
-  $('savedNote').textContent = '“Guardar vídeo” lo deja en la carpeta Descargas. “Compartir” permite mandarlo a Galería, WhatsApp, Drive…';
+  $('savedNote').textContent = 'Formato: '+type+'. “Guardar vídeo” lo deja en la carpeta Descargas. “Compartir” permite mandarlo a Galería, WhatsApp, Drive…';
   $('saved').classList.remove('hidden');
 }
 $('share').onclick = async () => { try { await navigator.share({files:[file], title:file.name}); } catch(e){} };
