@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0b0c">
+<title>Teleprompter para el ordenador</title>
+<link rel="icon" href="../icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b0b0c;--ink:#f4f4f2;--mute:#a3a39f;--line:#333336;--panel:#161618;--live:#5fd08a}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 "Atkinson Hyperlegible",system-ui,sans-serif;overflow:hidden}
+button,textarea,input{font:inherit;color:inherit}
+button{min-height:42px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer;white-space:nowrap}
+button:hover{border-color:#66666a}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+[hidden]{display:none!important}
+
+#edit{height:100%;max-width:860px;margin:0 auto;padding:32px 24px;display:flex;flex-direction:column;gap:16px}
+h1{font-size:32px;line-height:1.1;margin:0}
+#edit p{margin:0;color:var(--mute)}
+#script{flex:1;min-height:120px;width:100%;resize:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;font-size:19px;line-height:1.55}
+.primary{background:var(--ink);color:var(--bg);font-weight:700;border-color:var(--ink)}
+#start{min-height:54px;font-size:19px}
+
+#read{position:fixed;inset:0;background:#000}
+#view{position:absolute;inset:0;overflow:hidden;cursor:default}
+#text{position:absolute;left:0;right:0;top:0;margin:0 auto;max-width:20em;padding:0 24px;font-weight:700;line-height:1.35;white-space:pre-wrap;overflow-wrap:break-word;will-change:transform}
+#text span{cursor:pointer}
+#text span.done{color:#77777a}
+#mark{position:absolute;left:0;width:0;height:0;border:14px solid transparent;border-left-color:var(--live);transform:translateY(-14px);pointer-events:none}
+#bar{position:absolute;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;justify-content:center;padding:14px 18px;background:rgba(11,11,12,.94);border-top:1px solid var(--line);transition:opacity .3s}
+#read.quiet #bar:not(:focus-within){opacity:0}
+#read.quiet #view{cursor:none}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;border-radius:0}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#bar label{display:flex;gap:8px;align-items:center;font-size:15px}
+input[type=range]{width:130px;accent-color:#fff}
+#play{min-width:104px}
+#status{position:absolute;right:16px;top:12px;max-width:min(420px,60vw);padding:6px 12px;border-radius:10px;background:rgba(22,22,24,.92);font-size:14px;color:var(--mute)}
+#status.on::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--live);margin-right:8px}
+#status.bad{color:#ffd0a6;font-size:16px}
+@media(prefers-reduced-motion:reduce){#bar{transition:none}}
+</style>
+</head>
+<body>
+
+<section id="edit">
+  <h1>Teleprompter</h1>
+  <p>Pega aquí tu texto. Al empezar, irá avanzando según lo lees en voz alta.</p>
+  <textarea id="script" aria-label="Texto para leer" spellcheck="false" placeholder="Pega o escribe tu texto…"></textarea>
+  <button id="start" class="primary">Empezar</button>
+</section>
+
+<section id="read" hidden>
+  <div id="view"><div id="text"></div></div>
+  <div id="mark"></div>
+  <div id="status" role="status"></div>
+  <div id="bar">
+    <button id="back">Editar texto</button>
+    <button id="top">Al principio</button>
+    <button id="play" class="primary">Pausa</button>
+    <div class="seg" role="group" aria-label="Cómo avanza el texto">
+      <button id="mVoice">Con mi voz</button>
+      <button id="mSpeed">Velocidad fija</button>
+    </div>
+    <label id="lSpeed">Velocidad <input id="speed" type="range" min="40" max="260" step="5"><output id="oSpeed"></output></label>
+    <label>Letra <input id="size" type="range" min="28" max="110" step="2"></label>
+    <button id="full">Pantalla completa</button>
+  </div>
+</section>
+
+<script>
+/* ---------- Voice matching: find where in the script the speaker is ---------- */
+const normalize = w => w.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]/gu, '');
+const tokenize = s => s.split(/\s+/).map(normalize).filter(Boolean);
+
+function similar(a, b) {
+  if (a === b) return true;
+  const n = Math.min(a.length, b.length);
+  if (n < 4 || Math.abs(a.length - b.length) > 2) return false;
+  // One typo for medium words, two for long ones: the recogniser often misses endings.
+  const limit = n >= 8 ? 2 : 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++)
+      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = row;
+  }
+  return prev[b.length] <= limit;
+}
+
+/* script: normalised words. cur: words already read. heard: latest words heard.
+   Returns the new number of words read. Aligns the last words heard with the
+   script around cur; the further the jump, the stronger the evidence needed. */
+const TAIL = 10, BEHIND = 60, AHEAD = 150;
+function locate(script, cur, heard) {
+  const h = heard.slice(-TAIL);
+  if (!h.length) return cur;
+  const from = Math.max(0, cur - BEHIND), to = Math.min(script.length, cur + AHEAD);
+  const width = to - from;
+  let prev = new Array(width + 1).fill(0);
+  let best = cur, bestValue = 0, bestScore = 0;
+  for (let i = 1; i <= h.length; i++) {
+    const row = [0];
+    const stale = (h.length - i) * 1.5;           // prefer matches that end in the newest word
+    for (let j = 1; j <= width; j++) {
+      const word = script[from + j - 1];
+      const hit = similar(h[i - 1], word);
+      const gain = hit ? (word.length <= 3 ? 1 : 2) : -1;
+      row[j] = Math.max(0, prev[j - 1] + gain, prev[j] - 0.7, row[j - 1] - 0.7);
+      if (!hit) continue;
+      const end = from + j, d = end - cur;
+      const value = row[j] - stale - (d >= 0 ? d * 0.06 : 1 - d * 0.06);
+      if (value > bestValue) { bestValue = value; best = end; bestScore = row[j]; }
+    }
+    prev = row;
+  }
+  const d = best - cur;
+  const need = d < 0 ? 9 : d <= 2 ? 1 : d <= 5 ? 3 : d <= 15 ? 5 : 8;
+  return bestScore >= need ? best : cur;
+}
+
+/* ---------- App ---------- */
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('tp-pc.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('tp-pc.' + k, JSON.stringify(v)); } catch {} }
+};
+const SAMPLE = 'Este es un texto de prueba. Léelo en voz alta, a tu ritmo, y verás cómo la pantalla avanza contigo.\n\nSi te paras, el texto se para. Si te equivocas o improvisas una frase, te espera en el mismo sitio hasta que vuelvas al guion.\n\nTambién puedes pulsar sobre cualquier palabra para seguir leyendo desde ahí.\n\nCuando quieras usar tu propio texto, pulsa el botón de editar, borra este y pega el tuyo.';
+
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const state = {
+  mode: store.get('mode', 'voice'), speed: store.get('speed', 130), size: store.get('size', 56),
+  playing: false, cur: 0, pos: 0, target: 0
+};
+let words = [];      // normalised script words
+let spans = [];      // the element of each word
+let boxes = [];      // {top, height, line fraction} of each word
+let voiceError = '';
+
+$('script').value = store.get('script', SAMPLE);
+$('script').oninput = e => store.set('script', e.target.value);
+
+/* Text */
+function buildText() {
+  const box = $('text');
+  box.textContent = ''; words = []; spans = [];
+  for (const part of $('script').value.trim().split(/(\s+)/)) {
+    const n = normalize(part);
+    if (!n) { box.append(part); continue; }
+    const s = document.createElement('span');
+    s.textContent = part; s.dataset.i = words.length;
+    words.push(n); spans.push(s); box.append(s);
+  }
+}
+const readingLine = () => Math.round($('view').clientHeight * 0.24);
+function measure() {
+  $('text').style.fontSize = state.size + 'px';
+  const width = $('text').clientWidth;
+  boxes = spans.map(s => ({ top: s.offsetTop, height: s.offsetHeight, frac: s.offsetLeft / width }));
+  $('mark').style.top = readingLine() + 'px';
+  if (state.mode === 'voice') { aim(); state.pos = state.target; }
+  place();
+}
+const lineHeight = () => state.size * 1.35;
+const endPos = () => boxes.length ? boxes.at(-1).top + lineHeight() / 2 : 0;
+/* Voice mode: scroll so the next word to read sits on the reading line. */
+function aim() {
+  const b = boxes[Math.min(state.cur, boxes.length - 1)];
+  state.target = b ? b.top + lineHeight() * b.frac : 0;
+}
+function place() { $('text').style.transform = `translateY(${readingLine() - state.pos}px)`; }
+function setCur(n) {
+  const old = state.cur;
+  state.cur = Math.max(0, Math.min(words.length, n));
+  for (let i = Math.min(old, state.cur); i < Math.max(old, state.cur); i++)
+    spans[i].classList.toggle('done', i < state.cur);
+  if (state.mode === 'voice') aim();
+}
+/* Which word is on the reading line now (after moving by hand or by speed) */
+function curFromPos() {
+  const i = boxes.findIndex(b => b.top + b.height > state.pos - lineHeight() * 0.1);
+  return i < 0 ? words.length : i;
+}
+
+/* Animation */
+let last = 0;
+function frame(t) {
+  if ($('read').hidden) { last = 0; return; }
+  const dt = last ? Math.min(0.1, (t - last) / 1000) : 0; last = t;
+  if (state.mode === 'voice') {
+    state.pos += (state.target - state.pos) * (1 - Math.exp(-dt * 3.5));
+  } else if (state.playing) {
+    // Words per minute turned into pixels using this text's own length.
+    const span = endPos();
+    state.pos = Math.min(span, state.pos + span / Math.max(1, words.length) * state.speed / 60 * dt);
+    setCur(curFromPos());
+    if (state.pos >= span) setPlaying(false);
+  }
+  place();
+  requestAnimationFrame(frame);
+}
+
+/* Listening */
+/* One microphone stream for the whole session. Chrome forgets the permission of a page opened
+   from a file, so letting every restart of the recogniser open the microphone asks each time. */
+let mic = null, opening = null;
+async function openMic() {
+  if (mic?.readyState === 'live') return mic;
+  if (!navigator.mediaDevices?.getUserMedia) return null;
+  opening ??= navigator.mediaDevices.getUserMedia({ audio: true }).finally(() => { opening = null; });
+  mic = (await opening).getAudioTracks()[0];
+  return mic;
+}
+const MIC_DENIED = 'No tengo permiso para usar el micrófono. Pulsa el icono que hay junto a la dirección de la página, permite el micrófono y dale a Seguir.';
+const MIC_MISSING = 'No encuentro ningún micrófono. Conecta uno y dale a Seguir.';
+function failVoice(message) { voiceError = message; setPlaying(false); }
+
+let rec = null, wanted = false, heardCount = 0, skip = 0, startedAt = 0, quickEnds = 0, retry = 0;
+async function listen() {
+  wanted = true;
+  clearTimeout(retry);
+  let track;
+  try { track = await openMic(); }
+  catch (e) {
+    if (wanted) failVoice(e.name === 'NotFoundError' ? MIC_MISSING : e.name === 'NotAllowedError' ? MIC_DENIED
+      : 'No he podido encender el micrófono. Comprueba que no lo use otro programa y dale a Seguir.');
+    return;
+  }
+  if (track) track.enabled = wanted;
+  if (!wanted || rec) return;
+  const r = rec = new Recognition();
+  r.lang = (navigator.language || '').startsWith('es') ? navigator.language : 'es-ES';
+  r.continuous = true; r.interimResults = true;
+  heardCount = 0; skip = 0; startedAt = Date.now();
+  r.onstart = () => { if (r !== rec) return; voiceError = ''; showStatus(); };
+  r.onresult = e => {
+    if (r !== rec || !wanted) return;
+    quickEnds = 0;
+    const heard = tokenize(Array.from(e.results, x => x[0].transcript).join(' '));
+    heardCount = heard.length;
+    const next = locate(words, state.cur, heard.slice(skip));
+    if (next !== state.cur) setCur(next);
+    if (state.cur >= words.length) setPlaying(false);
+  };
+  r.onerror = e => {
+    if (e.error === 'no-speech' || e.error === 'aborted') return;
+    voiceError = {
+      'not-allowed': MIC_DENIED,
+      'service-not-allowed': 'Este navegador no permite reconocer la voz. Abre la página con Chrome.',
+      'audio-capture': MIC_MISSING,
+      'network': 'No llego al servicio que reconoce la voz. Comprueba internet o abre la página con Chrome.'
+    }[e.error] || 'No he podido escucharte. Dale a Seguir para intentarlo otra vez.';
+    setPlaying(false);
+  };
+  // The browser stops listening on its own after a silence, so start again while reading.
+  r.onend = () => {
+    if (r !== rec) return;
+    rec = null;
+    if (!wanted) return;
+    quickEnds = Date.now() - startedAt < 1500 ? quickEnds + 1 : 0;
+    if (quickEnds > 5) {
+      voiceError = 'El navegador deja de escuchar todo el rato. Prueba con Chrome o usa la velocidad fija.';
+      setPlaying(false);
+    } else retry = setTimeout(() => wanted && listen(), quickEnds * 300);
+  };
+  try { track ? r.start(track) : r.start(); } catch { rec = null; voiceError = 'No he podido encender el micrófono. Dale a Seguir para intentarlo otra vez.'; setPlaying(false); }
+}
+function stopListening() {
+  wanted = false; clearTimeout(retry);
+  const r = rec; rec = null;
+  if (r) r.abort();
+  if (mic) mic.enabled = false;
+}
+function releaseMic() { mic?.stop(); mic = null; }
+/* After moving by hand, words heard before the move no longer count. */
+function forgetHeard() { skip = heardCount; }
+
+function showStatus() {
+  const el = $('status');
+  const listening = state.mode === 'voice' && state.playing;
+  el.className = voiceError && state.mode === 'voice' ? 'bad' : listening ? 'on' : '';
+  el.textContent = state.mode !== 'voice' ? '' : voiceError || (listening ? 'Te escucho' : 'En pausa');
+  el.hidden = !el.textContent;
+}
+
+/* Controls */
+function setPlaying(on) {
+  if (on && state.mode === 'voice' && !Recognition) {
+    voiceError = 'Este navegador no sabe reconocer la voz. Abre la página con Chrome o usa la velocidad fija.';
+    on = false;
+  } else if (on) {
+    voiceError = '';
+    if (state.cur >= words.length) goTo(0);
+  }
+  state.playing = on;
+  $('play').textContent = on ? 'Pausa' : 'Seguir';
+  if (on && state.mode === 'voice') listen(); else stopListening();
+  showStatus(); wake();
+}
+function setMode(m) {
+  state.mode = m; store.set('mode', m);
+  $('mVoice').setAttribute('aria-pressed', m === 'voice');
+  $('mSpeed').setAttribute('aria-pressed', m === 'speed');
+  $('lSpeed').hidden = m !== 'speed';
+  aim();
+}
+function goTo(i) {
+  setCur(i); forgetHeard(); aim();
+  if (state.mode === 'speed') state.pos = boxes[state.cur]?.top + lineHeight() / 2 || 0;
+}
+function moveBy(px) {
+  state.pos = Math.max(0, Math.min(endPos(), state.pos + px));
+  setCur(curFromPos()); forgetHeard();
+  state.target = state.pos;
+}
+function setSpeed(v) {
+  state.speed = Math.max(40, Math.min(260, v)); store.set('speed', state.speed);
+  $('speed').value = state.speed; $('oSpeed').textContent = state.speed + ' pal./min';
+}
+$('mVoice').onclick = () => { setMode('voice'); setPlaying(true); };
+$('mSpeed').onclick = () => { stopListening(); setMode('speed'); setPlaying(true); };
+$('play').onclick = () => setPlaying(!state.playing);
+$('top').onclick = () => goTo(0);
+$('speed').oninput = e => setSpeed(+e.target.value);
+$('size').value = state.size;
+$('size').oninput = e => {
+  state.size = +e.target.value; store.set('size', state.size);
+  measure();
+  if (state.mode === 'speed') { state.pos = (boxes[state.cur]?.top ?? 0) + lineHeight() / 2; place(); }
+};
+$('text').onclick = e => { const s = e.target.closest('span'); if (s) goTo(+s.dataset.i); };
+$('view').addEventListener('wheel', e => { e.preventDefault(); moveBy(e.deltaMode ? e.deltaY * lineHeight() : e.deltaY); }, { passive: false });
+$('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {});
+document.addEventListener('fullscreenchange', () => { $('full').textContent = document.fullscreenElement ? 'Salir de pantalla completa' : 'Pantalla completa'; });
+
+/* The bar hides while reading and returns when the mouse moves */
+let quiet = 0;
+function wake() {
+  $('read').classList.remove('quiet'); clearTimeout(quiet);
+  if (state.playing) quiet = setTimeout(() => $('read').classList.add('quiet'), 3000);
+}
+$('read').addEventListener('mousemove', wake);
+
+document.addEventListener('keydown', e => {
+  if ($('read').hidden) return;
+  if (e.key === 'Escape') return leave();
+  if (e.target.type === 'range') return;
+  if (e.key === ' ') { e.preventDefault(); if (!e.repeat) setPlaying(!state.playing); }
+  else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    e.preventDefault();
+    const dir = e.key === 'ArrowUp' ? 1 : -1;
+    if (state.mode === 'speed') setSpeed(state.speed + dir * 5); else moveBy(-dir * lineHeight());
+  }
+});
+// Space on a focused button would also press it, so only the shortcut above acts.
+document.addEventListener('keyup', e => { if (e.key === ' ' && !$('read').hidden) e.preventDefault(); });
+
+/* Keep the screen on while reading */
+let lock = null;
+async function keepAwake() { try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('read').hidden) keepAwake(); });
+
+$('start').onclick = () => {
+  buildText();
+  if (!words.length) { $('script').focus(); return; }
+  $('edit').hidden = true; $('read').hidden = false;
+  document.activeElement?.blur();
+  state.cur = 0; state.pos = 0; heardCount = skip = 0;
+  setMode(state.mode); measure(); goTo(0); state.pos = state.target;
+  requestAnimationFrame(frame);
+  keepAwake(); setPlaying(true);
+};
+function leave() {
+  setPlaying(false);
+  if (location.protocol !== 'file:') releaseMic();
+  lock?.release().catch(() => {}); lock = null;
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  $('read').hidden = true; $('edit').hidden = false;
+}
+$('back').onclick = leave;
+addEventListener('resize', () => { if (!$('read').hidden) measure(); });
+document.fonts?.ready.then(() => { if (!$('read').hidden) measure(); });
+setSpeed(state.speed);
+</script>
+</body>
+</html>
