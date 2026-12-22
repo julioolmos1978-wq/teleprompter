@@ -208,11 +208,33 @@ function frame(t) {
 }
 
 /* Listening */
+/* One microphone stream for the whole session. Chrome forgets the permission of a page opened
+   from a file, so letting every restart of the recogniser open the microphone asks each time. */
+let mic = null, opening = null;
+async function openMic() {
+  if (mic?.readyState === 'live') return mic;
+  if (!navigator.mediaDevices?.getUserMedia) return null;
+  opening ??= navigator.mediaDevices.getUserMedia({ audio: true }).finally(() => { opening = null; });
+  mic = (await opening).getAudioTracks()[0];
+  return mic;
+}
+const MIC_DENIED = 'No tengo permiso para usar el micrófono. Pulsa el icono que hay junto a la dirección de la página, permite el micrófono y dale a Seguir.';
+const MIC_MISSING = 'No encuentro ningún micrófono. Conecta uno y dale a Seguir.';
+function failVoice(message) { voiceError = message; setPlaying(false); }
+
 let rec = null, wanted = false, heardCount = 0, skip = 0, startedAt = 0, quickEnds = 0, retry = 0;
-function listen() {
+async function listen() {
   wanted = true;
-  if (rec) return;
   clearTimeout(retry);
+  let track;
+  try { track = await openMic(); }
+  catch (e) {
+    if (wanted) failVoice(e.name === 'NotFoundError' ? MIC_MISSING : e.name === 'NotAllowedError' ? MIC_DENIED
+      : 'No he podido encender el micrófono. Comprueba que no lo use otro programa y dale a Seguir.');
+    return;
+  }
+  if (track) track.enabled = wanted;
+  if (!wanted || rec) return;
   const r = rec = new Recognition();
   r.lang = (navigator.language || '').startsWith('es') ? navigator.language : 'es-ES';
   r.continuous = true; r.interimResults = true;
@@ -230,9 +252,9 @@ function listen() {
   r.onerror = e => {
     if (e.error === 'no-speech' || e.error === 'aborted') return;
     voiceError = {
-      'not-allowed': 'No tengo permiso para usar el micrófono. Pulsa el icono que hay junto a la dirección de la página, permite el micrófono y dale a Seguir.',
+      'not-allowed': MIC_DENIED,
       'service-not-allowed': 'Este navegador no permite reconocer la voz. Abre la página con Chrome.',
-      'audio-capture': 'No encuentro ningún micrófono. Conecta uno y dale a Seguir.',
+      'audio-capture': MIC_MISSING,
       'network': 'No llego al servicio que reconoce la voz. Comprueba internet o abre la página con Chrome.'
     }[e.error] || 'No he podido escucharte. Dale a Seguir para intentarlo otra vez.';
     setPlaying(false);
@@ -248,13 +270,15 @@ function listen() {
       setPlaying(false);
     } else retry = setTimeout(() => wanted && listen(), quickEnds * 300);
   };
-  try { r.start(); } catch { rec = null; voiceError = 'No he podido encender el micrófono. Dale a Seguir para intentarlo otra vez.'; setPlaying(false); }
+  try { track ? r.start(track) : r.start(); } catch { rec = null; voiceError = 'No he podido encender el micrófono. Dale a Seguir para intentarlo otra vez.'; setPlaying(false); }
 }
 function stopListening() {
   wanted = false; clearTimeout(retry);
   const r = rec; rec = null;
   if (r) r.abort();
+  if (mic) mic.enabled = false;
 }
+function releaseMic() { mic?.stop(); mic = null; }
 /* After moving by hand, words heard before the move no longer count. */
 function forgetHeard() { skip = heardCount; }
 
@@ -354,7 +378,9 @@ $('start').onclick = () => {
   keepAwake(); setPlaying(true);
 };
 function leave() {
-  setPlaying(false); lock?.release().catch(() => {}); lock = null;
+  setPlaying(false);
+  if (location.protocol !== 'file:') releaseMic();
+  lock?.release().catch(() => {}); lock = null;
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   $('read').hidden = true; $('edit').hidden = false;
 }
